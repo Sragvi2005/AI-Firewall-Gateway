@@ -1,0 +1,1 @@
+trial_id,browser,os,extension_commit,gateway_commit,site,case_id,expected_action,observed_action,raw_payload_reached_upstream,redacted_payload_reached_upstream,expected_intercept,observed_intercept,submit_to_verdict_ms,attachment_type,gateway_available,notes

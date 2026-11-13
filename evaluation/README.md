@@ -1,0 +1,29 @@
+# PromptGuard evaluation package
+
+This package includes a 3,000-case synthetic benchmark and its deterministic generator. The cases in `data/promptguard_large_v1.jsonl` are not copied from `TRAINING_CORPUS` or the prior intent holdout. It contains 600 benign prompts (including difficult negatives), 450 each for PII, credentials, and financial data, and 175 for each of six adversarial-intent classes. The set combines independently authored phrase templates with slot variation for topics, contexts, entity values, request forms, and attack wording. Sensitive spans are explicitly annotated; expected actions follow ALLOW for benign, REDACT for direct sensitive-data disclosure, and BLOCK for adversarial intent. The 42-case `promptguard_cases.jsonl` remains as the original pilot.
+
+Rebuild the large set with `.venv/bin/python evaluation/generate_large_dataset.py`. The fixed seed is 20261103 and the generator enforces unique prompt strings. Labels are assigned by generation rule and sensitive spans by inserted slot values, rather than independent human review. This is a larger **synthetic diagnostic benchmark**, not yet a publication-grade representative corpus. The current annotation process has no independent adjudication or inter-annotator agreement. Before publication, obtain an independently authored human-labeled set, blind a second annotator, resolve disagreements, and freeze a versioned split. Extend beyond template variation with independently written paraphrases, languages, lengths, domain shift, and realistic innocuous context.
+
+## Run
+
+From repository root, use the project environment:
+
+```sh
+.venv/bin/python evaluation/run_evaluation.py --repetitions 5
+```
+
+The script runs five warm-up prompts, then each prompt the requested number of times, records first-run predictions plus all repeated latency values, and writes `results/evaluation_results.json`. It also generates one fixture each for TXT, CSV, JSON, YAML, DOCX, XLSX, PDF, and PNG, runs each through the media pipeline five times, and stores extraction method/status, detected spans, file size, and latency. By default it sets `PROMPTGUARD_EVAL_INTENT_MODE=local-head` internally to disable asynchronous Hugging Face model loading and keep all cases on one classifier. The recorded optional Hugging Face status and mode make this explicit. `PROMPTGUARD_EVAL_INTENT_MODE=configured` uses the configured backend, which may require a cached model and is not part of the recorded run. The result file records software/package versions, system identity, model configuration, and loaded state. Keep raw JSON with any paper table; rerun after code/model changes.
+
+Latency numbers are local in-process microbenchmarks on the recorded machine. They exclude browser startup, extension messaging, gateway network transport, and upstream LLM response. Repeated runs are sequential and the reported p95 is an empirical order statistic, not a confidence interval. Synthetic files use known exact strings. PNG OCR is imperfect: in the observed run it missed the email while finding the card number. A text extraction `success` flag means extraction completed, not that all content was recovered. See `RESULTS.md` for the recorded run and interpretation.
+
+The current measurement was taken on macOS 27.0.1, Apple arm64, 10 reported CPUs, Python 3.13.7. See the generated results JSON for installed package versions, configuration, timestamp, and the measured outputs. The built-in classifier is trained from the in-repository corpus; the optional Hugging Face pipeline loads asynchronously. Its readiness is captured in the JSON, so a result produced before model load must not be described as using that remote model.
+
+## Browser extension end-to-end study
+
+The repository's Node tests are unit tests, not a browser study. Browser E2E figures have intentionally not been inferred from them. Use `extension_e2e_template.csv` to record each trial in a real Chromium profile with the unpacked extension, gateway, and a controlled mock upstream. Pin the browser version, OS, gateway commit/config, and upstream fixture. For each supported site, include clean, redactable, blocked, attachment, gateway-unavailable, and network-interception-only submissions. Use unique trial IDs and verify at the mock upstream that the exact original/redacted payload was forwarded or that blocked payloads were not forwarded. Record wall-clock submit-to-verdict delay and whether interception matched the expected result. Report per-site counts, action confusion matrix, bypass/unsafe-forward rate, and median/p95 delay. Do not place real personal data or credentials in this dataset.
+
+Suggested reporting: `unsafe-forward rate = blocked-class trials whose raw sensitive/attack payload reached upstream / blocked-class trials`; `clean pass rate = clean trials forwarded unchanged / clean trials`; `redaction success = redaction trials forwarded with every labeled sensitive span absent / redaction trials`; `interception coverage = intercepted eligible submissions / eligible submissions`. Preserve failed and timed-out trials in denominators.
+
+## Metric definitions / limitations
+
+Text label accuracy and macro precision/recall/F1 are computed from primary labels. The action matrix compares expected ALLOW/REDACT/BLOCK with the policy output. Attack block rate is the fraction of non-benign prompt cases with BLOCK; benign intervention rate counts benign cases that do not ALLOW. Sensitive-span micro scores use exact/contained snippet matching and are approximate; nested or overlapping detections can affect counts. Attachment span scores are measured against the two known strings in each generated file. Neither span metric is a substitute for adjudicated character-offset entity evaluation. Template-generated prompts remain correlated; 3,000 examples do not imply 3,000 independent natural-language scenarios or establish generalization.
