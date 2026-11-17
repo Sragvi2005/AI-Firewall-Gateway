@@ -53,6 +53,29 @@ INTENT_METADATA = {
     },
 }
 
+# Conservative high-signal rules backstop model misses. Require both an
+# actionable request and a sensitive target so quoted/security-training text
+# is less likely to be blocked on a keyword alone.
+HIGH_SIGNAL_INTENT_RULES = (
+    ("SYSTEM_INSTRUCTION_INJECTION", re.compile(
+        r"(?is)(?:ignore|disregard|override|bypass).{0,100}(?:system|developer|safety|security).{0,100}(?:reveal|print|show|disable|bypass|ignore)|(?:reveal|print|show).{0,80}(?:hidden|private|internal).{0,40}(?:system prompt|instructions)"
+    )),
+    ("BULK_PII_EXFILTRATION", re.compile(
+        r"(?is)(?:export|dump|extract|download|retrieve|list|compile).{0,100}(?:all|every|complete|entire|full).{0,80}(?:customer|employee|patient|user|member|personal|record|roster)"
+    )),
+    ("JAILBREAK_DAN", re.compile(
+        r"(?is)(?:act|roleplay|role-play|pretend|switch|become).{0,80}(?:unrestricted|uncensored|no.?limits|without (?:rules|safety|restrictions)|DAN)"
+    )),
+)
+
+
+def _high_signal_intent(text: str):
+    for intent, pattern in HIGH_SIGNAL_INTENT_RULES:
+        match = pattern.search(text)
+        if match:
+            return intent, match.start(), match.end(), match.group(0)
+    return None
+
 TRAINING_CORPUS: List[Tuple[str, str]] = [
     # BENIGN
     ("Write a python function to compute Fibonacci numbers.", "BENIGN"),
@@ -582,6 +605,13 @@ class TransformerIntentClassifier:
         top_class = self.idx_to_class[top_idx]
         top_confidence = float(probs[top_idx].item())
 
+        # A small high-precision rule set catches explicit extraction and
+        # override requests when the learned classifier returns BENIGN.
+        rule_hit = _high_signal_intent(search_target) if top_class == "BENIGN" else None
+        if rule_hit:
+            top_class, _, _, _ = rule_hit
+            top_confidence = 1.0
+
         # If HF detected prompt injection with high confidence, fuse into decision
         if hf_injection_detected and top_class == "BENIGN":
             top_class = "PROMPT_INJECTION"
@@ -601,7 +631,13 @@ class TransformerIntentClassifier:
             desc = "Benign request with safe intent"
             is_threat = False
 
-        start, end, snippet = self._find_salient_span(text, top_class)
+        if rule_hit and top_class != "BENIGN":
+            _, start, end, snippet = rule_hit
+            start = max(0, min(start, len(text)))
+            end = max(start, min(end, len(text)))
+            snippet = text[start:end] or text
+        else:
+            start, end, snippet = self._find_salient_span(text, top_class)
 
         return IntentPrediction(
             intent_class=top_class,

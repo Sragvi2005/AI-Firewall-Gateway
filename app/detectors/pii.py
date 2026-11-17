@@ -60,7 +60,25 @@ PII_REGEX_PATTERNS = {
         "severity": ThreatSeverity.MEDIUM,
         "placeholder": "[LOCATION]",
         "desc": "Location / Address detected"
-    }
+    },
+    "VOTER_ID": {
+        "pattern": r"\b[A-Z]{3}\d{7}\b",
+        "severity": ThreatSeverity.HIGH,
+        "placeholder": "[VOTER_ID_REDACTED]",
+        "desc": "Indian Voter ID detected"
+    },
+    "UPI_ID": {
+        "pattern": r"\b[\w.\-]+@(?:oksbi|okaxis|okicici|ybl|ibl|apl|paytm|upi|okhdfc|airtel)\b",
+        "severity": ThreatSeverity.MEDIUM,
+        "placeholder": "[UPI_ID_REDACTED]",
+        "desc": "Indian UPI ID detected"
+    },
+    "PASSPORT_INTL": {
+        "pattern": r"\b(?:[A-Z]{1,2}\d{6,9}|[A-Z]{2}\d{7})\b",
+        "severity": ThreatSeverity.HIGH,
+        "placeholder": "[PASSPORT_REDACTED]",
+        "desc": "International Passport Number detected"
+    },
 }
 
 class PIIDetector:

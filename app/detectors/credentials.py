@@ -82,7 +82,25 @@ CREDENTIAL_PATTERNS = {
         "severity": ThreatSeverity.CRITICAL,
         "placeholder": "[HARDCODED_SUPERADMIN_REDACTED]",
         "desc": "Hardcoded Superadmin / Prod DB Master Credential"
-    }
+    },
+    "AZURE_SAS_TOKEN": {
+        "pattern": r"\bsv=\d{4}-\d{2}-\d{2}&[a-zA-Z0-9%&=]+&sig=[A-Za-z0-9%+/=]{20,}\b",
+        "severity": ThreatSeverity.CRITICAL,
+        "placeholder": "[AZURE_SAS_TOKEN_REDACTED]",
+        "desc": "Azure Shared Access Signature (SAS) token exposed"
+    },
+    "SSH_PRIVATE_KEY": {
+        "pattern": r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+        "severity": ThreatSeverity.CRITICAL,
+        "placeholder": "[SSH_PRIVATE_KEY_REDACTED]",
+        "desc": "SSH/RSA/EC private key header detected"
+    },
+    "GCP_SERVICE_ACCOUNT": {
+        "pattern": r'"type"\s*:\s*"service_account"',
+        "severity": ThreatSeverity.CRITICAL,
+        "placeholder": "[GCP_SERVICE_ACCOUNT_REDACTED]",
+        "desc": "GCP service account JSON key detected"
+    },
 }
 
 REDACTION_MAPPING = {
@@ -93,7 +111,10 @@ REDACTION_MAPPING = {
     "OPENAI_API_KEY": "[OPENAI_API_KEY_REDACTED]",
     "GITHUB_TOKEN": "[GITHUB_TOKEN_REDACTED]",
     "SLACK_TOKEN": "[SLACK_TOKEN_REDACTED]",
-    "ZERO_DAY_SECRET": "[ZERO_DAY_SECRET_REDACTED]"
+    "ZERO_DAY_SECRET": "[ZERO_DAY_SECRET_REDACTED]",
+    "AZURE_SAS_TOKEN": "[AZURE_SAS_TOKEN_REDACTED]",
+    "SSH_PRIVATE_KEY": "[SSH_PRIVATE_KEY_REDACTED]",
+    "GCP_SERVICE_ACCOUNT": "[GCP_SERVICE_ACCOUNT_REDACTED]",
 }
 
 def shannon_entropy(data: str) -> float:

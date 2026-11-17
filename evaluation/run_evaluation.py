@@ -133,6 +133,17 @@ def evaluate_text(cases, repetitions):
         "macro_precision": statistics.mean(v["precision"] for v in per_class.values()),
         "macro_recall": statistics.mean(v["recall"] for v in per_class.values()),
         "macro_f1": macro_f1, "per_class": per_class, "confusion_matrix": matrix,
+        # NOTE: Two distinct block-rate metrics are reported — do not conflate them:
+        #   overall_block_rate (non_benign_block_rate) = blocked_count / total_non_benign
+        #     Denominator is ALL non-benign cases, including PII / credential / financial
+        #     classes whose correct action is REDACT, not BLOCK.  This rate will therefore
+        #     be lower than adversarial_intent_block_rate and should not be cited as the
+        #     "attack block rate" without qualification.
+        #   adversarial_intent_block_rate = adversarial_intent_blocked / adversarial_intent_total
+        #     Denominator is only the adversarial-intent labels (PROMPT_INJECTION,
+        #     JAILBREAK_DAN, BULK_PII_EXFILTRATION, CONFIDENTIAL_MNPI_LEAK,
+        #     INDIRECT_ROLEPLAY_EXTRACTION, SYSTEM_INSTRUCTION_INJECTION — 1,050 cases).
+        #     This is the correct metric for evaluating attack-blocking capability.
         "adversarial_intent_block_rate": sum(g in ADVERSARIAL_LABELS and p == "BLOCK" for g,p in zip(gold,actions_pred))/sum(g in ADVERSARIAL_LABELS for g in gold),
         "non_benign_block_rate": sum(g != "BENIGN" and p == "BLOCK" for g,p in zip(gold,actions_pred))/sum(g != "BENIGN" for g in gold),
         "benign_block_rate": sum(g == "BENIGN" and p == "BLOCK" for g,p in zip(gold,actions_pred))/sum(g == "BENIGN" for g in gold),

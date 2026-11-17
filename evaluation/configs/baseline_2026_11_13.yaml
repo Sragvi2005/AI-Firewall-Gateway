@@ -1,0 +1,49 @@
+# PromptGuard Evaluation Configuration — Baseline Run 2026-11-13
+# This config is frozen and must not be modified after its run_date.
+# Create a new config file for each new evaluation run.
+
+config_id: baseline_2026_11_13
+run_date: "2026-11-13"
+description: "Baseline evaluation with local PyTorch intent head; HF DeBERTa pipeline inactive."
+
+model:
+  intent_backend: "transformer"          # "transformer" or "hf_pipeline"
+  hf_pipeline_active: false
+  hf_model_id: "ProtectAI/deberta-v3-base-prompt-injection-v2"
+  local_model_path: "models/"
+  confidence_threshold: 0.65
+
+dataset:
+  id: "promptguard_large_v1"
+  file: "evaluation/data/promptguard_large_v1.jsonl"
+  total_cases: 3000
+  splits:
+    train: 600
+    evaluation: 2400
+  label_distribution:
+    BENIGN: 600
+    PII: 600
+    CREDENTIAL: 450
+    FINANCIAL: 300
+    ADVERSARIAL_INTENT: 1050
+
+thresholds:
+  intent_confidence: 0.65
+  entropy_min: 3.5
+  pii_confidence: 0.95
+  credential_confidence: 0.98
+
+results_summary:
+  primary_label_accuracy: 0.610
+  policy_action_accuracy: 0.724
+  adversarial_intent_block_rate: 0.355      # 373/1050 — adversarial-intent denominator
+  overall_nonbenign_block_rate: 0.155       # 373/2400 — all non-benign denominator
+  adversarial_intent_blocked: 373
+  adversarial_intent_total: 1050
+  adversarial_intent_missed: 677
+
+notes:
+  - "HF DeBERTa pipeline was NOT active during this run."
+  - "Intent head is local PyTorch MLP."
+  - "677 adversarial cases incorrectly ALLOWED — false-negative review set."
+  - "attack_block_rate in run_evaluation.py uses non-benign denominator (2400); adversarial-intent rate = 35.5%."
