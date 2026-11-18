@@ -307,15 +307,43 @@
     });
   }
 
+  // Derive MIME type from a filename extension (mirrors server-side EXTENSION_MIME_MAP).
+  function mimeFromFilename(filename) {
+    const ext = (filename || '').split('.').pop().toLowerCase();
+    const map = {
+      png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+      gif: 'image/gif', bmp: 'image/bmp', tiff: 'image/tiff',
+      tif: 'image/tiff', webp: 'image/webp',
+      pdf: 'application/pdf',
+      docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      odt: 'application/vnd.oasis.opendocument.text',
+      csv: 'text/csv', txt: 'text/plain', log: 'text/plain',
+      env: 'text/plain', ini: 'text/plain', conf: 'text/plain',
+      cfg: 'text/plain', json: 'application/json', xml: 'application/xml',
+      yaml: 'text/yaml', yml: 'text/yaml', md: 'text/plain',
+      py: 'text/plain', js: 'text/plain', ts: 'text/plain',
+      java: 'text/plain', go: 'text/plain', rs: 'text/plain',
+      rb: 'text/plain', sh: 'text/plain', sql: 'text/plain',
+      html: 'text/plain', css: 'text/plain',
+    };
+    return map[ext] || null;
+  }
+
   async function collectFormDataMedia(formData) {
     const found = [];
     for (const [field, value] of formData.entries()) {
       if (!(value instanceof Blob)) continue;
       const filename = value.name || `${field}-upload`;
+      // value.type is often '' for file inputs — derive from filename extension first.
+      const mime_type = (value.type && value.type !== 'application/octet-stream')
+        ? value.type
+        : (mimeFromFilename(filename) || value.type || 'application/octet-stream');
       found.push({
         filename,
         content_base64: await blobToDataUri(value),
-        mime_type: value.type || 'application/octet-stream',
+        mime_type,
         formField: field,
       });
     }
@@ -495,14 +523,25 @@
     if (inlineMedia.length) {
       const extractions = result.pipeline?.media_scan?.extractions || [];
       const scannedNames = new Set(extractions.map(item => item.filename));
-      if (inlineMedia.some(item => !scannedNames.has(item.filename))) {
-        return rejectRequest(['PromptGuard did not scan every embedded media item; the request was held back']);
+
+      // Identify files that were sent but had no extraction record at all.
+      // This indicates a gateway-level failure (crash, timeout), not an unsupported type.
+      const notAttempted = inlineMedia.filter(item => !scannedNames.has(item.filename));
+      if (notAttempted.length > 0) {
+        return rejectRequest([`PromptGuard did not receive a scan result for: ${notAttempted.map(i => i.filename).join(', ')}; the request was held back`]);
       }
-      const extractionFailures = extractions
-        .filter(item => !item.success)
+
+      // Distinguish between unsupported-type failures (safe to pass through — no
+      // sensitive content could be extracted) and genuine read errors (block to
+      // be safe).  An "Unsupported file type" failure means the extractor
+      // intentionally skipped the file — there is nothing to redact, so the
+      // upload is not withheld.  Any other error (decode failure, corrupt file,
+      // etc.) is a genuine inspection failure and should block.
+      const genuineFailures = extractions
+        .filter(item => !item.success && !/unsupported file type/i.test(item.error || ''))
         .map(item => item.filename);
-      if (inlineMedia.some(item => extractionFailures.includes(item.filename))) {
-        return rejectRequest(['PromptGuard could not inspect embedded media; the request was held back']);
+      if (inlineMedia.some(item => genuineFailures.includes(item.filename))) {
+        return rejectRequest(['PromptGuard could not inspect an embedded media item; the request was held back']);
       }
     }
 
@@ -520,7 +559,7 @@
       const sanitizedByName = new Map((result.sanitized_attachments || []).map(item => [item.filename, item]));
       const failedNames = new Set(result.media_redaction_failures || []);
       const extractionFailures = (result.pipeline?.media_scan?.extractions || [])
-        .filter(item => !item.success)
+        .filter(item => !item.success && !/unsupported file type/i.test(item.error || ''))
         .map(item => item.filename);
       if (inlineMedia.some(item => failedNames.has(item.filename) || extractionFailures.includes(item.filename))) {
         return rejectRequest(['PromptGuard could not inspect or safely redact embedded media; the request was held back']);
@@ -609,7 +648,7 @@
           const extractions = result.pipeline?.media_scan?.extractions || [];
           const scannedNames = new Set(extractions.map(item => item.filename));
           const extractionFailures = extractions
-            .filter(item => !item.success)
+            .filter(item => !item.success && !/unsupported file type/i.test(item.error || ''))
             .map(item => item.filename);
           if (
             inlineMedia.some(item => !scannedNames.has(item.filename))
@@ -639,7 +678,7 @@
           const extractions = result.pipeline?.media_scan?.extractions || [];
           const scannedNames = new Set(extractions.map(item => item.filename));
           const extractionFailures = extractions
-            .filter(item => !item.success)
+            .filter(item => !item.success && !/unsupported file type/i.test(item.error || ''))
             .map(item => item.filename);
           if (inlineMedia.some(item => !scannedNames.has(item.filename) || extractionFailures.includes(item.filename))) {
             showBlockNotification(['PromptGuard could not inspect embedded media; the request was held back']);

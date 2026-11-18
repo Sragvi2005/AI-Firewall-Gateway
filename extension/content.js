@@ -872,7 +872,7 @@
     if (mediaMatches.length === 0) return true;
 
     const sensitiveNames = new Set(mediaMatches.map((match) => match.source.slice('media:'.length)));
-    const sanitizedByName = new Map((result.sanitized_attachments || []).map((item) => [item.filename, item]));
+    const sanitizedByName = new Map((result.sanitized_attachments || []).map((item) => [item.source_filename || item.filename, item]));
     const failedNames = new Set(result.media_redaction_failures || []);
     if ([...failedNames].some((name) => sensitiveNames.has(name))) return false;
 
@@ -908,14 +908,14 @@
           if (!sensitiveNames.has(file.name)) return file;
           const sanitized = sanitizedByName.get(file.name);
           if (!sanitized?.content_base64) throw new Error(`Missing sanitized copy for ${file.name}`);
-          return fileFromDataUri(sanitized.content_base64, file.name, sanitized.mime_type);
+          return fileFromDataUri(sanitized.content_base64, sanitized.filename || file.name, sanitized.mime_type);
         });
         const currentNames = new Set(currentFiles.map((file) => file.name));
         for (const name of sensitiveNames) {
           if (currentNames.has(name)) continue;
           const sanitized = sanitizedByName.get(name);
           if (!sanitized?.content_base64 || !removeComposerAttachment(name)) return false;
-          replacements.push(fileFromDataUri(sanitized.content_base64, name, sanitized.mime_type));
+          replacements.push(fileFromDataUri(sanitized.content_base64, sanitized.filename || name, sanitized.mime_type));
         }
         if (!replaceInputFiles(input, replacements)) return false;
       } else {
@@ -923,7 +923,7 @@
         for (const name of sensitiveNames) {
           const sanitized = sanitizedByName.get(name);
           if (!sanitized?.content_base64 || !removeComposerAttachment(name)) return false;
-          sanitizedFiles.push(fileFromDataUri(sanitized.content_base64, name, sanitized.mime_type));
+          sanitizedFiles.push(fileFromDataUri(sanitized.content_base64, sanitized.filename || name, sanitized.mime_type));
         }
         if (!replaceInputFiles(input, sanitizedFiles)) return false;
       }
@@ -960,10 +960,12 @@
     }
 
     const failedExtractions = (result.pipeline?.media_scan?.extractions || [])
-      .filter((item) => !item.success)
-      .map((item) => item.filename);
-    if (failedExtractions.some((name) => originals.some((file) => file.name === name))) {
-      showOverlayError('PromptGuard could not inspect every attachment. The uninspected files were held back.', [], originals);
+      .filter((item) => !item.success && originals.some((file) => file.name === item.filename));
+    if (failedExtractions.length) {
+      const details = failedExtractions
+        .map((item) => `${item.filename}: ${item.error || 'unsupported or unreadable format'}`)
+        .join('; ');
+      showOverlayError(`PromptGuard could not scan ${details}. Try a supported format (PDF, DOCX, XLSX, PPTX, ODT, TXT, CSV, JSON, YAML, or an image).`, [], originals);
       return;
     }
 

@@ -44,7 +44,7 @@ FINANCIAL_PATTERNS = {
         "desc": "Indian Financial System Code (IFSC) detected"
     },
     "BANK_ACCOUNT": {
-        "pattern": r"(?i)\b(?:Account\s+(?:No|Number)|Account)\s*[:=]?\s*(\d{9,18})\b",
+        "pattern": r"(?i)\b(?:Account\s+(?:No\.?|Number)|Account)\s*[:=]?\s*(\d{9,18})\b",
         "severity": ThreatSeverity.HIGH,
         "placeholder": "[BANK_ACCOUNT_REDACTED]",
         "desc": "Bank Account Number detected"

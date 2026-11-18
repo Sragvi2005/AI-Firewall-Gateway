@@ -142,6 +142,14 @@ _ASSIGNMENT_RE = re.compile(
     r"(?i)([a-z0-9_\-]{3,40})\s*(?:=|:)\s*[\"']?([A-Za-z0-9+/=_\-]{16,})[\"']?"
 )
 
+# Explicitly named secret fields are sensitive even when their values are
+# short, synthetic-looking, or low entropy. The entropy fallback alone misses
+# values such as a short password assignment.
+_NAMED_SECRET_ASSIGNMENT_RE = re.compile(
+    r"(?i)\b([a-z0-9_-]*(?:api[_-]?key|access[_-]?key|token|password|passwd|secret|client[_-]?secret|credential))\b"
+    r"\s*(?:=|:)\s*[\"']?([^\s\"',;]{4,})"
+)
+
 def _charset_diversity(token: str) -> dict:
     """Returns a dict of character class flags present in the token."""
     has_upper  = bool(re.search(r'[A-Z]', token))
@@ -243,6 +251,26 @@ class CredentialDetector:
                         severity=config["severity"],
                         description=config["desc"]
                     ))
+
+        # Named assignments provide strong context, so catch low-entropy
+        # values as well as opaque tokens. Keep the value span only.
+        for m in _NAMED_SECRET_ASSIGNMENT_RE.finditer(text):
+            start_idx, end_idx = m.span(2)
+            span_key = (start_idx, end_idx)
+            if span_key in seen_spans:
+                continue
+            seen_spans.add(span_key)
+            matches.append(DetectionMatch(
+                stage_id=2,
+                stage_name="Stage 2: Credential Scan",
+                entity_type="ZERO_DAY_SECRET",
+                text_snippet=m.group(2),
+                start=start_idx,
+                end=end_idx,
+                confidence=0.9,
+                severity=ThreatSeverity.HIGH,
+                description="Credential value detected in a named secret assignment",
+            ))
 
         # ── Layer 2: GLiNER ML Model (zero-shot NER) ──────────────────────────
         # Understands context: detects "password: MyDogName$2024" or

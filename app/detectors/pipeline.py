@@ -151,12 +151,13 @@ class DetectionPipeline:
 
         # ── Stage 4: Intent ──────────────────────────────────────────────
         if settings.ENABLE_STAGE_4_INTENT:
-            res4 = self.stage4_intent.analyze(combined_text)
-            for m in res4.matches:
-                for start, end, filename in media_text_ranges:
-                    if media_boundary + start <= m.start < media_boundary + end:
-                        m.source = f"media:{filename}"
-                        break
+            # Attachments are user-supplied data, not direct instructions from
+            # the user. Run intent/jailbreak policy against the actual message
+            # text only; keep scanning extracted attachment text for PII,
+            # credentials, and financial data so those can still be redacted.
+            # This avoids blocking research papers and manuals that discuss
+            # system prompts, delimiters, or injection attacks as examples.
+            res4 = self.stage4_intent.analyze(text)
             stage_results.append(res4)
             all_matches.extend(res4.matches)
 

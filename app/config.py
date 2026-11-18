@@ -91,7 +91,9 @@ class Settings(BaseSettings):
 
     # Media Scanning Configuration
     ENABLE_MEDIA_SCANNING: bool = True
-    MAX_ATTACHMENT_SIZE_MB: int = 10
+    # Match the browser extension's upload capture limit so ordinary files
+    # between 10 MB and 25 MB are not captured then rejected by the scanner.
+    MAX_ATTACHMENT_SIZE_MB: int = 25
     SUPPORTED_IMAGE_EXTENSIONS: str = ".png,.jpg,.jpeg,.gif,.bmp,.tiff,.webp"
     SUPPORTED_FILE_EXTENSIONS: str = ".pdf,.docx,.xlsx,.pptx,.odt,.csv,.txt,.log,.env,.json,.xml,.yaml,.yml,.md,.py,.js,.ts,.java,.go,.rs,.rb,.sh,.sql,.html,.css,.ini,.conf,.cfg"
 

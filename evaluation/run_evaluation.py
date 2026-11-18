@@ -3,6 +3,7 @@
 import argparse
 import base64
 import csv
+import hashlib
 import json
 import os
 import platform
@@ -26,7 +27,12 @@ sys.path.insert(0, str(ROOT))
 
 from app.config import settings
 from app.detectors.pipeline import detection_pipeline
-from app.detectors.intent_transformer import transformer_intent_classifier
+from app.detectors.intent_transformer import (
+    transformer_intent_classifier,
+    PUBLIC_INJECTION_TRAIN_COUNT,
+    USE_PUBLIC_INJECTION_TRAINING,
+    TRAINING_CORPUS,
+)
 from app.policy.engine import policy_engine
 
 EVAL = Path(__file__).resolve().parent
@@ -220,6 +226,12 @@ def main():
          "evaluation_intent_mode":EVAL_INTENT_MODE,
          "configured_hf_pipeline_loaded":transformer_intent_classifier.hf_pipeline is not None,
          "intent_model_source":"in-repository trained classifier head; optional Hugging Face pipeline state recorded separately",
+         "intent_training_data":{
+             "in_repository_examples": len(TRAINING_CORPUS) - PUBLIC_INJECTION_TRAIN_COUNT,
+             "deepset_public_train_split_examples": PUBLIC_INJECTION_TRAIN_COUNT,
+             "deepset_train_file": "evaluation/data/deepset_prompt_injections_train.jsonl" if USE_PUBLIC_INJECTION_TRAINING and PUBLIC_INJECTION_TRAIN_COUNT else None,
+             "deepset_train_sha256": hashlib.sha256((ROOT / "evaluation/data/deepset_prompt_injections_train.jsonl").read_bytes()).hexdigest() if PUBLIC_INJECTION_TRAIN_COUNT else None,
+         },
          "packages":package_versions(),
          "warmup_requests":5,"hf_hub_offline":os.environ.get("HF_HUB_OFFLINE"),"prompt_chars":{"min":min(len(c['text']) for c in cases),"median":statistics.median(len(c['text']) for c in cases),"max":max(len(c['text']) for c in cases)},
          "dataset_path":str(DATA.relative_to(ROOT)),"dataset_n":len(cases)}

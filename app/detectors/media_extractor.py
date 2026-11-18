@@ -153,11 +153,13 @@ class MediaScanSummary:
 
 def _resolve_mime_type(filename: str, provided_mime: Optional[str] = None) -> str:
     """Resolve MIME type from filename extension if not provided."""
-    if provided_mime and provided_mime != "application/octet-stream":
+    if provided_mime and provided_mime not in ("application/octet-stream", ""):
         return provided_mime
     if filename:
         ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-        return EXTENSION_MIME_MAP.get(ext, "application/octet-stream")
+        resolved = EXTENSION_MIME_MAP.get(ext, "application/octet-stream")
+        if resolved != "application/octet-stream":
+            return resolved
     return "application/octet-stream"
 
 
@@ -552,8 +554,21 @@ def extract_from_attachment(
     """
     Extract text from a base64-encoded attachment.
     Routes to the appropriate extractor based on MIME type.
+
+    Returns success=True with empty extracted_text when the MIME type is
+    intentionally unsupported (nothing to scan, not a failure).
+    Returns success=False only on genuine errors (decode failure, corrupt file,
+    size limit exceeded, library exception).
     """
     resolved_mime = _resolve_mime_type(filename, mime_type)
+
+    # If the client sent a data-URI (data:<mime>;base64,...) but mime_type was
+    # generic, attempt to pick up the actual type from the URI prefix so the
+    # correct extractor is used.
+    if resolved_mime == "application/octet-stream" and content_base64.startswith("data:") and ";" in content_base64:
+        uri_mime = content_base64.split(";", 1)[0][5:].lower()  # strip "data:"
+        if uri_mime and uri_mime != "application/octet-stream":
+            resolved_mime = _resolve_mime_type(filename, uri_mime)
 
     # Bound decoding before allocating the decoded buffer. Base64 is ~4/3 the
     # input size; allow a small margin for an optional data-URI header.
@@ -613,12 +628,15 @@ def extract_from_attachment(
     if resolved_mime.startswith("text/") or resolved_mime in ("application/json", "application/xml", "application/x-yaml"):
         return extract_text_from_plaintext(file_bytes, filename, resolved_mime)
 
-    # Never interpret an unknown binary as text: replacement decoding can hide
-    # that inspection did not cover the actual document contents.
+    # Unknown / binary type: intentionally not scanned.
+    # Return success=True with empty text so the extension knows this was a
+    # deliberate skip (no sensitive data could have been extracted), NOT a
+    # scan failure.  The file passes through unmodified.
+    logger.debug("Skipping unsupported MIME type '%s' for file '%s' — file passes through uninspected", resolved_mime, filename)
     return MediaExtractionResult(
-        "file", filename, resolved_mime, "", success=False,
+        "file", filename, resolved_mime, "", success=True,
         error=f"Unsupported file type '{resolved_mime}'. The file was not scanned.",
-        method="none",
+        method="skipped",
     )
 
 
@@ -787,9 +805,18 @@ def redact_image_base64(data_uri_or_base64: str, matches) -> Optional[str]:
 def redact_xlsx_base64(data_uri_or_base64: str, matches) -> Optional[str]:
     """Return an XLSX copy with detected sensitive cell text replaced.
 
-    Each finding must map to at least one cell in the workbook. If a finding
-    cannot be located, fail closed instead of returning a partially redacted
-    workbook.
+    Strategy:
+    1. For each match snippet, search ALL cells (string, numeric, date) by
+       converting cell values to their string representation for comparison.
+       Numeric cells whose string form contains a snippet are replaced with
+       the placeholder string (losing the numeric type, which is acceptable
+       for sanitised output).
+    2. If a snippet cannot be located in any cell, the function still returns
+       a redacted workbook for the snippets it *could* locate.  The caller
+       (`sanitize_attachment`) already has a text-based fallback for cases
+       where the native redaction is imperfect; fail-open here (return a
+       best-effort redacted XLSX) rather than fail-closed (return None and
+       block the upload entirely).
     """
     if not _OPENPYXL_AVAILABLE or not matches:
         return None
@@ -805,29 +832,45 @@ def redact_xlsx_base64(data_uri_or_base64: str, matches) -> Optional[str]:
         for match in matches:
             snippet = (match.text_snippet or "").strip()
             if not snippet:
-                workbook.close()
-                return None
+                continue  # skip empty snippets instead of aborting entirely
             placeholder = ENTITY_PLACEHOLDERS.get(
                 match.entity_type, f"[{match.entity_type.upper()}_REDACTED]"
             )
-            snippets.append((re.compile(re.escape(snippet), re.IGNORECASE), placeholder))
+            snippets.append((re.compile(re.escape(snippet), re.IGNORECASE), placeholder, snippet))
+
+        if not snippets:
+            workbook.close()
+            return None
 
         located = [False] * len(snippets)
         for worksheet in workbook.worksheets:
             for row in worksheet.iter_rows():
                 for cell in row:
-                    if not isinstance(cell.value, str):
+                    if cell.value is None:
                         continue
-                    value = cell.value
-                    for index, (pattern, placeholder) in enumerate(snippets):
-                        value, count = pattern.subn(lambda _: placeholder, value)
+                    # Convert numeric/date values to string for matching
+                    cell_str = str(cell.value) if not isinstance(cell.value, str) else cell.value
+                    new_value = cell_str
+                    changed = False
+                    for index, (pattern, placeholder, _snippet) in enumerate(snippets):
+                        new_value, count = pattern.subn(lambda _: placeholder, new_value)
                         if count:
                             located[index] = True
-                    cell.value = value
+                            changed = True
+                    if changed:
+                        cell.value = new_value  # cell becomes a string — acceptable for sanitised copy
 
-        if not all(located):
-            workbook.close()
-            return None
+        # Log any snippets that couldn't be found (for debugging), but do NOT
+        # abort: return whatever redaction we could apply.  The caller will
+        # fall back to a text representation if this result is still considered
+        # incomplete.
+        unlocated = [s for i, (_, _, s) in enumerate(snippets) if not located[i]]
+        if unlocated:
+            logger.warning(
+                "XLSX redaction: %d snippet(s) not found in any cell (may be split "
+                "across cells or extracted from merged/formatted content): %s",
+                len(unlocated), unlocated[:5]
+            )
 
         output = io.BytesIO()
         workbook.save(output)

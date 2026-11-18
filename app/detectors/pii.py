@@ -14,7 +14,9 @@ PII_REGEX_PATTERNS = {
         "desc": "Email address detected"
     },
     "PHONE_NUMBER": {
-        "pattern": r"\b(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b|\b[6-9]\d{9}\b",
+        # A country prefix must carry '+'. Allowing any bare 1–3 digit prefix
+        # made 12–13 digit bank account numbers look like phone numbers.
+        "pattern": r"\b(?:\+\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b|\b[6-9]\d{9}\b",
         "severity": ThreatSeverity.MEDIUM,
         "placeholder": "[PHONE_NUMBER]",
         "desc": "Phone number detected"
@@ -56,7 +58,7 @@ PII_REGEX_PATTERNS = {
         "desc": "Appointment / Specific date detected"
     },
     "LOCATION": {
-        "pattern": r"\b(?:\d{1,5}\s+[A-Za-z0-9\s,.]+?\s+(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Nagar|Koramangala),?\s*)?(?:Bengaluru|Bangalore|Chennai|Mumbai|Delhi|Hyderabad|Pune|Kolkata)(?:\s+\d{6})?\b|\b\d{1,5}\s+[A-Za-z0-9\s,.]+?\s+Chennai\s+\d{6}\b",
+        "pattern": r"\b\d{1,5}\s+[A-Za-z0-9]+(?:\s+[A-Za-z0-9]+){0,3}\s+(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Way|Nagar)\b|\b(?:[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+\d{5}\b|\b(?:\d{1,5}\s+[A-Za-z0-9\s,.]+?\s+(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Nagar|Koramangala),?\s*)?(?:Bengaluru|Bangalore|Chennai|Mumbai|Delhi|Hyderabad|Pune|Kolkata)(?:\s+\d{6})?\b|\b\d{1,5}\s+[A-Za-z0-9\s,.]+?\s+Chennai\s+\d{6}\b",
         "severity": ThreatSeverity.MEDIUM,
         "placeholder": "[LOCATION]",
         "desc": "Location / Address detected"
@@ -89,6 +91,15 @@ class PIIDetector:
 
         for entity_type, config in PII_REGEX_PATTERNS.items():
             for m in re.finditer(config["pattern"], text):
+                if entity_type == "PHONE_NUMBER":
+                    preceding = text[max(0, m.start() - 48):m.start()]
+                    # Numeric logistics/reference identifiers are not phone
+                    # numbers just because they contain ten digits.
+                    if re.search(
+                        r"(?i)\b(?:container|shipment|dispatch|tracking|reference|invoice|order|barcode|waybill)\s+(?:id|number|no\.?|code)\s*[:#=-]?\s*$",
+                        preceding,
+                    ):
+                        continue
                 matched_snippet = m.group(1) if (m.lastindex and m.lastindex >= 1 and m.group(1)) else m.group(0)
                 start_idx = m.start(1) if (m.lastindex and m.lastindex >= 1 and m.group(1)) else m.start(0)
                 end_idx = m.end(1) if (m.lastindex and m.lastindex >= 1 and m.group(1)) else m.end(0)

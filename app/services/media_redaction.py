@@ -176,6 +176,7 @@ def sanitize_attachment(
     if not matches:
         return None
     filename = attachment.get("filename", "attachment")
+    source_filename = filename
     content = attachment.get("content_base64", "")
     mime_type = _resolve_mime_type(filename, attachment.get("mime_type"))
 
@@ -187,13 +188,47 @@ def sanitize_attachment(
         sanitized = redact_xlsx_base64(content, matches)
     elif mime_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
         sanitized = redact_docx_base64(content, matches)
+        if not sanitized:
+            mime_type = "text/plain"
     else:
-        sanitized = None
+        # Native sanitizers do not exist for every readable format (for
+        # example PPTX, ODT, CSV, YAML, or source files). Convert extracted
+        # content to a clearly named text attachment and redact there rather
+        # than withholding an otherwise readable upload.
+        from app.detectors.media_extractor import extract_from_attachment
+        extracted = extract_from_attachment(content, filename, mime_type)
+        if not extracted.success or not extracted.extracted_text:
+            return None
+        redacted_text = _redact_text_with_matches(extracted.extracted_text, matches)
+        sanitized = "data:text/plain;base64," + base64.b64encode(
+            redacted_text.encode("utf-8")
+        ).decode("ascii")
+        filename = filename.rsplit(".", 1)[0] + ".sanitized.txt" if "." in filename else filename + ".sanitized.txt"
+        mime_type = "text/plain"
+
+    # Native workbook/document sanitizers may fail to map detector spans back
+    # to cells or runs (for example, a phone number split across spreadsheet
+    # cells). Fall back to the already scanned extracted text, never the raw
+    # original, so the user still gets a usable sanitized attachment.
+    if not sanitized and mime_type in {
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }:
+        from app.detectors.media_extractor import extract_from_attachment
+        extracted = extract_from_attachment(content, source_filename, mime_type)
+        if extracted.success and extracted.extracted_text:
+            redacted_text = _redact_text_with_matches(extracted.extracted_text, matches)
+            sanitized = "data:text/plain;base64," + base64.b64encode(
+                redacted_text.encode("utf-8")
+            ).decode("ascii")
+            filename = source_filename.rsplit(".", 1)[0] + ".sanitized.txt"
+            mime_type = "text/plain"
 
     if not sanitized:
         return None
     return {
         "filename": filename,
+        "source_filename": source_filename,
         "content_base64": sanitized,
         "mime_type": mime_type,
     }
@@ -365,7 +400,13 @@ def build_sanitized_media_parts(
                         "type": "text",
                         "text": f"[Content from PDF '{filename}']:\n{raw_text}",
                     })
-                # If extraction fails, skip silently (nothing to forward)
+                else:
+                    # Never make a clean-but-unreadable upload disappear from
+                    # the model context without telling the user/model.
+                    parts.append({
+                        "type": "text",
+                        "text": f"[Attachment '{filename}' was uploaded, but PromptGuard could not extract readable text from it.]",
+                    })
 
         else:
             # ── TEXT / DOCX / XLSX / CSV / CODE ──────────────────────────
@@ -394,6 +435,11 @@ def build_sanitized_media_parts(
                         f"[File '{filename}' contained sensitive data that could "
                         f"not be safely redacted. The file was removed by PromptGuard.]"
                     ),
+                })
+            else:
+                parts.append({
+                    "type": "text",
+                    "text": f"[Attachment '{filename}' was uploaded, but PromptGuard could not extract readable text from it.]",
                 })
 
     return parts
